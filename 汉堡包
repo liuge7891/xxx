@@ -1,0 +1,352 @@
+-- 加载UI库
+local repo = 'https://raw.githubusercontent.com/KingScriptAE/No-sirve-nada./refs/heads/main/'
+local Library = loadstring(game:HttpGet(repo .. 'Library.lua'))()
+local ThemeManager = loadstring(game:HttpGet(repo .. 'addons/ThemeManager.lua'))()
+local SaveManager = loadstring(game:HttpGet(repo .. 'addons/SaveManager.lua'))()
+
+local Options = Library.Options
+local Toggles = Library.Toggles
+
+-- 服务
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+local MeleeHitEvent = ReplicatedStorage:FindFirstChild("Network") and ReplicatedStorage.Network:FindFirstChild("MeleeHitEvent")
+
+-- 变量
+local attackLoop = nil
+local espHighlights = {}
+local jumpConn = nil
+local noclipLoop = nil
+
+--脚本启动通知
+Library:Notify("此脚本（）制作免费",3)
+
+-- 创建主窗口
+local Window = Library:CreateWindow({
+    Title = "汉堡包",
+    Footer = "（）制作",
+    Icon = 131153193945220,
+    NotifySide = "Right",
+    ShowCustomCursor = true,
+})
+
+-- 创建标签页
+local Tabs = {
+    Main = Window:AddTab("功能", "info"),
+    Settings = Window:AddTab("设置", "settings"),
+}
+
+-- 功能分组
+local FuncGroup = Tabs.Main:AddLeftGroupbox("自动攻击")
+local EspGroup = Tabs.Main:AddRightGroupbox("ESP")
+local MoveGroup = Tabs.Main:AddLeftGroupbox("移动辅助")
+
+-- 自动攻击开关
+local autoAttackToggle = FuncGroup:AddToggle('AutoAttackToggle', {
+    Text = '自动攻击NPC',
+    Default = false,
+    Tooltip = '自动攻击最近的NPC',
+    Callback = function(Value)
+        if Value then
+            StartAutoAttack()
+        else
+            StopAutoAttack()
+        end
+    end
+})
+
+-- 攻击间隔滑条
+local attackIntervalSlider = FuncGroup:AddSlider('AttackInterval', {
+    Text = '攻击间隔（秒）',
+    Default = 0.5,
+    Min = 0.1,
+    Max = 3,
+    Rounding = 1,
+    Suffix = " s",
+    Callback = function(Value)
+        _G.AttackInterval = Value
+    end
+})
+
+-- ESP开关
+local espToggle = EspGroup:AddToggle('EspToggle', {
+    Text = '显示NPC（ESP）',
+    Default = false,
+    Tooltip = '为所有活着的NPC添加高亮',
+    Callback = function(Value)
+        if Value then
+            EnableESP()
+        else
+            DisableESP()
+        end
+    end
+})
+
+-- ESP颜色选择器
+local espColorPicker = EspGroup:AddLabel('ESP颜色'):AddColorPicker('EspColor', {
+    Default = Color3.fromRGB(255, 0, 0),
+    Title = '选择ESP颜色',
+    Transparency = 0,
+    Callback = function(Color)
+        for _, highlight in pairs(espHighlights) do
+            if highlight and highlight.Parent then
+                highlight.FillColor = Color
+                highlight.OutlineColor = Color
+            end
+        end
+        _G.EspColor = Color
+    end
+})
+
+--移动辅助
+local infiniteJumpToggle = MoveGroup:AddToggle('InfiniteJumpToggle',{
+    Text = "无限跳",
+    Default = false,
+    Tooltip = "按空格无限跳，修复版本",
+    Callback = function(val)
+        if val then
+            StartInfiniteJump()
+        else
+            StopInfiniteJump()
+        end
+    end
+})
+
+local walkspeedSlider = MoveGroup:AddSlider("WalkSpeed",{
+    Text = "移动速度",
+    Default = 16,
+    Min = 16,
+    Max = 220,
+    Rounding = 0,
+    Suffix = " studs/s",
+    Callback = function(val)
+        _G.WalkSpeed = val
+        ApplyWalkSpeed()
+    end
+})
+
+local noclipToggle = MoveGroup:AddToggle("NoclipToggle",{
+    Text = "穿墙",
+    Default = false,
+    Tooltip = "穿透物体，建议搭配无限跳",
+    Callback = function(val)
+        if val then
+            StartNoclip()
+        else
+            StopNoclip()
+        end
+    end
+})
+
+-- 设置默认值
+_G.AttackInterval = 0.5
+_G.EspColor = Color3.fromRGB(255, 0, 0)
+_G.WalkSpeed = 16
+
+-- 自动攻击功能
+function StartAutoAttack()
+    if attackLoop then return end
+    attackLoop = RunService.Heartbeat:Connect(function()
+        AttackNearestNPC()
+    end)
+    Library:Notify("自动攻击已开启", 2)
+end
+
+function StopAutoAttack()
+    if attackLoop then
+        attackLoop:Disconnect()
+        attackLoop = nil
+    end
+    Library:Notify("自动攻击已关闭", 2)
+end
+
+function AttackNearestNPC()
+    if not MeleeHitEvent then
+        Library:Notify("找不到MeleeHitEvent", 2)
+        return
+    end
+
+    local character = LocalPlayer.Character
+    if not character or not character:FindFirstChild("HumanoidRootPart") then return end
+
+    local npcFolder = Workspace:FindFirstChild("GAMEFOLDERS") and Workspace.GAMEFOLDERS:FindFirstChild("Customers") and Workspace.GAMEFOLDERS.Customers:FindFirstChild("Alive")
+    if not npcFolder then return end
+
+    local npcs = npcFolder:GetChildren()
+    local nearestNPC = nil
+    local nearestDistance = math.huge
+
+    for _, npc in ipairs(npcs) do
+        if npc:IsA("Model") then
+            local humanoid = npc:FindFirstChildOfClass("Humanoid")
+            if humanoid and humanoid.Health > 0 then
+                local rightArm = npc:FindFirstChild("Right Arm")
+                if rightArm and rightArm:IsA("BasePart") then
+                    local distance = (character.HumanoidRootPart.Position - rightArm.Position).Magnitude
+                    if distance < nearestDistance then
+                        nearestDistance = distance
+                        nearestNPC = npc
+                    end
+                end
+            end
+        end
+    end
+
+    if nearestNPC then
+        local rightArm = nearestNPC:FindFirstChild("Right Arm")
+        if rightArm then
+            local hitPosition = rightArm.Position
+            local normal = (character.HumanoidRootPart.Position - rightArm.Position).Unit
+            if normal.Magnitude < 0.01 then
+                normal = Vector3.new(0, 1, 0)
+            end
+            local damage = 26
+            MeleeHitEvent:FireServer(rightArm, hitPosition, normal, damage)
+        end
+    end
+end
+
+-- ESP功能
+function EnableESP()
+    local espColor = _G.EspColor or Color3.fromRGB(255, 0, 0)
+    task.spawn(function()
+        while espToggle.Value do
+            local npcFolder = Workspace:FindFirstChild("GAMEFOLDERS") and Workspace.GAMEFOLDERS:FindFirstChild("Customers") and Workspace.GAMEFOLDERS.Customers:FindFirstChild("Alive")
+            if npcFolder then
+                local npcs = npcFolder:GetChildren()
+                for _, npc in ipairs(npcs) do
+                    if npc:IsA("Model") and not espHighlights[npc] then
+                        local humanoid = npc:FindFirstChildOfClass("Humanoid")
+                        if humanoid and humanoid.Health > 0 then
+                            local highlight = Instance.new("Highlight")
+                            highlight.Name = "ESP_Highlight"
+                            highlight.FillColor = espColor
+                            highlight.OutlineColor = espColor
+                            highlight.FillTransparency = 0.5
+                            highlight.OutlineTransparency = 0
+                            highlight.Parent = npc
+                            espHighlights[npc] = highlight
+                        end
+                    end
+                end
+
+                for npc, highlight in pairs(espHighlights) do
+                    if not npc.Parent or not npc:FindFirstChildOfClass("Humanoid") or npc:FindFirstChildOfClass("Humanoid").Health <= 0 then
+                        highlight:Destroy()
+                        espHighlights[npc] = nil
+                    end
+                end
+            end
+            task.wait(1)
+        end
+        for npc, highlight in pairs(espHighlights) do
+            highlight:Destroy()
+            espHighlights[npc] = nil
+        end
+    end)
+    Library:Notify("ESP已开启", 2)
+end
+
+function DisableESP()
+    for npc, highlight in pairs(espHighlights) do
+        if highlight then
+            highlight:Destroy()
+        end
+    end
+    espHighlights = {}
+    Library:Notify("ESP已关闭", 2)
+end
+
+--【修复版无限跳】使用JumpRequest事件，兼容绝大多数执行器
+function StartInfiniteJump()
+    if jumpConn then return end
+    jumpConn = UserInputService.JumpRequest:Connect(function()
+        local char = LocalPlayer.Character
+        if not char then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end)
+    Library:Notify("无限跳已开启",2)
+end
+
+function StopInfiniteJump()
+    if jumpConn then
+        jumpConn:Disconnect()
+        jumpConn = nil
+    end
+    Library:Notify("无限跳已关闭",2)
+end
+
+--移速
+function ApplyWalkSpeed()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum.WalkSpeed = _G.WalkSpeed
+    end
+end
+
+--穿墙
+function StartNoclip()
+    if noclipLoop then return end
+    noclipLoop = RunService.Stepped:Connect(function()
+        local char = LocalPlayer.Character
+        if char then
+            for _,part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = false
+                end
+            end
+        end
+    end)
+    Library:Notify("穿墙已开启",2)
+end
+
+function StopNoclip()
+    if noclipLoop then noclipLoop:Disconnect() noclipLoop = nil end
+    local char = LocalPlayer.Character
+    if char then
+        for _,part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") then
+                part.CanCollide = true
+            end
+        end
+    end
+    Library:Notify("穿墙已关闭",2)
+end
+
+--角色重生重载
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.4)
+    ApplyWalkSpeed()
+    if infiniteJumpToggle.Value then
+        StopInfiniteJump()
+        StartInfiniteJump()
+    end
+    if noclipToggle.Value then
+        StartNoclip()
+    end
+end)
+
+-- 设置页面
+local MenuGroup = Tabs.Settings:AddLeftGroupbox('菜单')
+MenuGroup:AddButton('卸载脚本', function() Library:Unload() end)
+MenuGroup:AddLabel('菜单快捷键'):AddKeyPicker('MenuKeybind', { Default = 'RightShift', NoUI = true, Text = 'Menu keybind' })
+
+Library.ToggleKeybind = Options.MenuKeybind
+
+-- 主题和保存
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+SaveManager:IgnoreThemeSettings()
+ThemeManager:SetFolder("BurgerTheme")
+SaveManager:SetFolder("BurgerConfig")
+SaveManager:BuildConfigSection(Tabs.Settings)
+ThemeManager:ApplyToTab(Tabs.Settings)
